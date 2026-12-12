@@ -1,16 +1,43 @@
-# This is a sample Python script.
-
-# Press Shift+F10 to execute it or replace it with your code.
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
-
-
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press Ctrl+F8 to toggle the breakpoint.
+import sys
+import pygame
+from src.config import WIDTH, HEIGHT, FPS, WINDOW_TITLE
+from src.core.simulation import Simulation
+from src.ui.hud import HUD
 
 
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
+def main() -> None:
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    pygame.display.set_caption(WINDOW_TITLE)
+    clock = pygame.time.Clock()
 
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+    running = True
+
+    def stop_app() -> None:
+        nonlocal running
+        running = False
+
+    simulation = Simulation()
+    hud = HUD(simulation, on_exit=stop_app)
+
+    while running:
+        # Ograniczenie dt do 50 ms zapobiega przeskokom przy przeciąganiu okna
+        dt = min(clock.tick(FPS) / 1000.0, 0.05)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            else:
+                hud.handle_event(event)
+
+        simulation.update(dt)
+        simulation.draw(screen)
+        hud.draw(screen)
+        pygame.display.flip()
+
+    pygame.quit()
+    sys.exit()
+
+
+if __name__ == "__main__":
+    main()
