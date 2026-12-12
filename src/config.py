@@ -50,8 +50,8 @@ VERTICAL_LANES = {
 CROSSWALK_X_START = 820
 CROSSWALK_X_END = 900
 CROSSWALK_CENTER_X = (CROSSWALK_X_START + CROSSWALK_X_END) // 2
-CROSSWALK_STOP_WEST = CROSSWALK_X_END + 16    # linia stopu dla aut jadących w lewo
-CROSSWALK_STOP_EAST = CROSSWALK_X_START - 16  # linia stopu dla aut jadących w prawo
+CROSSWALK_STOP_WEST = CROSSWALK_X_END + 24    # linia stopu dla aut jadących w lewo
+CROSSWALK_STOP_EAST = CROSSWALK_X_START - 24  # linia stopu dla aut jadących w prawo
 
 # Parametry pojazdów (prędkości w px/s)
 VEHICLE_SPECS = {

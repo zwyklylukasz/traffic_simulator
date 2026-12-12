@@ -37,21 +37,33 @@ def sample_quadratic_bezier(
     return points
 
 
-# Krzywe skrętów dla ruchu prawostronnego: (pas_startowy, kierunek_skrętu)
+# Trajektorie środków pojazdów (dokładnie od krawędzi wlotu do krawędzi wylotu skrzyżowania)
 TURN_CONTROL_POINTS: dict[tuple[int, str], tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = {
     # Górna jezdnia (zachód) -> skręt w prawo (na północ) z pasa 0
-    (0, "right"): ((580.0, HORIZONTAL_LANES[0]), (VERTICAL_LANES["north"], HORIZONTAL_LANES[0]), (VERTICAL_LANES["north"], 200.0)),
+    (0, "right"): ((float(V_ROAD_RIGHT), HORIZONTAL_LANES[0]), (VERTICAL_LANES["north"], HORIZONTAL_LANES[0]), (VERTICAL_LANES["north"], float(H_ROAD_TOP))),
     # Górna jezdnia (zachód) -> skręt w lewo (na południe) z pasa 1
-    (1, "left"): ((560.0, HORIZONTAL_LANES[1]), (VERTICAL_LANES["south"], HORIZONTAL_LANES[1]), (VERTICAL_LANES["south"], 450.0)),
+    (1, "left"): ((float(V_ROAD_RIGHT), HORIZONTAL_LANES[1]), (VERTICAL_LANES["south"], HORIZONTAL_LANES[1]), (VERTICAL_LANES["south"], float(H_ROAD_BOTTOM))),
     # Dolna jezdnia (wschód) -> skręt w lewo (na północ) z pasa 2
-    (2, "left"): ((420.0, HORIZONTAL_LANES[2]), (VERTICAL_LANES["north"], HORIZONTAL_LANES[2]), (VERTICAL_LANES["north"], 270.0)),
+    (2, "left"): ((float(V_ROAD_LEFT), HORIZONTAL_LANES[2]), (VERTICAL_LANES["north"], HORIZONTAL_LANES[2]), (VERTICAL_LANES["north"], float(H_ROAD_TOP))),
     # Dolna jezdnia (wschód) -> skręt w prawo (na południe) z pasa 3
-    (3, "right"): ((400.0, HORIZONTAL_LANES[3]), (VERTICAL_LANES["south"], HORIZONTAL_LANES[3]), (VERTICAL_LANES["south"], 520.0)),
+    (3, "right"): ((float(V_ROAD_LEFT), HORIZONTAL_LANES[3]), (VERTICAL_LANES["south"], HORIZONTAL_LANES[3]), (VERTICAL_LANES["south"], float(H_ROAD_BOTTOM))),
 }
 
 TURN_PATHS: dict[tuple[int, str], list[tuple[float, float]]] = {
     key: sample_quadratic_bezier(*pts) for key, pts in TURN_CONTROL_POINTS.items()
 }
+
+# Oznakowanie poziome na asfalcie (krawędzie pasów łączące się płynnie z liniami dróg)
+GUIDE_CONTROL_POINTS: list[tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = [
+    # Wewnętrzna krawędź skrętu w prawo z góry (łączy przerywaną y=290 z osią pionową x=490)
+    ((float(V_ROAD_RIGHT), float(H_ROAD_TOP + LANE_WIDTH)), (float(V_ROAD_MID), float(H_ROAD_TOP + LANE_WIDTH)), (float(V_ROAD_MID), float(H_ROAD_TOP))),
+    # Wewnętrzna krawędź skrętu w lewo z góry (łączy ciągłą y=360 z osią pionową x=490)
+    ((float(V_ROAD_RIGHT), float(H_ROAD_MID)), (float(V_ROAD_MID), float(H_ROAD_MID)), (float(V_ROAD_MID), float(H_ROAD_BOTTOM))),
+    # Wewnętrzna krawędź skrętu w lewo z dołu (łączy ciągłą y=360 z osią pionową x=490)
+    ((float(V_ROAD_LEFT), float(H_ROAD_MID)), (float(V_ROAD_MID), float(H_ROAD_MID)), (float(V_ROAD_MID), float(H_ROAD_TOP))),
+    # Wewnętrzna krawędź skrętu w prawo z dołu (łączy przerywaną y=430 z osią pionową x=490)
+    ((float(V_ROAD_LEFT), float(H_ROAD_MID + LANE_WIDTH)), (float(V_ROAD_MID), float(H_ROAD_MID + LANE_WIDTH)), (float(V_ROAD_MID), float(H_ROAD_BOTTOM))),
+]
 
 TURN_EXIT_DIR: dict[tuple[int, str], str] = {
     (0, "right"): "north",
@@ -63,7 +75,7 @@ TURN_EXIT_DIR: dict[tuple[int, str], str] = {
 
 class RoadNetwork:
     def __init__(self) -> None:
-        self.guide_curves = list(TURN_PATHS.values())
+        self.guide_curves = [sample_quadratic_bezier(*pts, steps=28) for pts in GUIDE_CONTROL_POINTS]
 
     def draw(self, surface: pygame.Surface) -> None:
         # 1. Tło — 4 zielone narożniki
@@ -94,7 +106,7 @@ class RoadNetwork:
 
         # 7. Przerywane łuki prowadzące skręty na skrzyżowaniu
         for curve in self.guide_curves:
-            self._draw_dashed_polyline(surface, curve, dash_len=14, gap_len=12, width=2, color=(150, 150, 160))
+            self._draw_dashed_polyline(surface, curve, dash_len=14, gap_len=12, width=2, color=(COLOR_LINE))
 
         # 8. Przejście dla pieszych (zebra)
         stripe_h = 16

@@ -80,16 +80,30 @@ def is_lane_clear_for_change(
 
 
 def has_pedestrian_hazard(vehicle: Vehicle, pedestrians: list[Pedestrian]) -> bool:
-    """Sprawdza, czy pieszy znajduje się na jezdni pojazdu lub wchodzi na zebrę."""
-    if vehicle.direction == -1:  # Górna jezdnia (y: 220..360)
-        y_min, y_max = H_ROAD_TOP - 28, H_ROAD_MID + 14
-    else:  # Dolna jezdnia (y: 360..500)
-        y_min, y_max = H_ROAD_MID - 14, H_ROAD_BOTTOM + 28
-
+    """Sprawdza, czy pieszy wchodzi na jezdnię pojazdu lub po niej idzie (z uwzględnieniem kierunku marszu)."""
     for ped in pedestrians:
-        if CROSSWALK_X_START - 20 <= ped.x <= CROSSWALK_X_END + 20:
-            if y_min <= ped.y <= y_max:
-                return True
+        if not (CROSSWALK_X_START - 20 <= ped.x <= CROSSWALK_X_END + 20):
+            continue
+
+        if vehicle.direction == -1:  # Górna jezdnia (y: 220..360)
+            if ped.direction == 1:
+                # Idzie w dół: blokuje od górnego krawężnika, ale jak dojdzie do linii środkowej (356), już zszedł
+                if H_ROAD_TOP - 28 <= ped.y <= H_ROAD_MID - 4:
+                    return True
+            else:
+                # Idzie w górę: blokuje od oczekiwania na linii środkowej aż do wejścia na górny chodnik
+                if H_ROAD_TOP + 4 <= ped.y <= H_ROAD_MID + 22:
+                    return True
+        else:  # Dolna jezdnia (y: 360..500)
+            if ped.direction == 1:
+                # Idzie w dół: blokuje od oczekiwania na linii środkowej aż do zejścia na dolny chodnik
+                if H_ROAD_MID - 22 <= ped.y <= H_ROAD_BOTTOM - 4:
+                    return True
+            else:
+                # Idzie w górę: blokuje od dolnego krawężnika aż do dotarcia na linię środkową
+                if H_ROAD_MID + 4 <= ped.y <= H_ROAD_BOTTOM + 28:
+                    return True
+
     return False
 
 
@@ -98,7 +112,7 @@ def can_pedestrian_enter_carriageway(
     target_upper: bool,
     vehicles: list[Vehicle],
 ) -> bool:
-    """Pieszy upewnia się, że żadne auto nie jest już na zebrze ani tuż przed nią."""
+    """Pieszy sprawdza, czy żadne auto nie zajmuje zebry i czy jadące auta zdążą wyhamować."""
     target_lanes = {0, 1} if target_upper else {2, 3}
     for v in vehicles:
         if v.state in ("TURNING", "EXITING_VERTICAL"):
@@ -106,17 +120,20 @@ def can_pedestrian_enter_carriageway(
         if not (v.occupied_lanes() & target_lanes):
             continue
 
-        # Sprawdź czy auto fizycznie zajmuje obszar zebry lub nie zdąży wyhamować
         front_x = v.x + v.direction * (v.length * 0.5)
         rear_x = v.x - v.direction * (v.length * 0.5)
         min_x, max_x = min(front_x, rear_x), max(front_x, rear_x)
 
-        # Auto już na zebrze
-        if max_x >= CROSSWALK_X_START - 12 and min_x <= CROSSWALK_X_END + 12:
+        # 1. Auto fizycznie zajmuje pasy (ciaśniejszy margines 4 px, nie łapie aut stojących na linii stopu)
+        if max_x >= CROSSWALK_X_START - 4 and min_x <= CROSSWALK_X_END + 4:
             return False
 
-        # Auto zbyt blisko zebry przy dużej prędkości
-        stopping_dist = (v.speed * v.speed) / (2.0 * v.decel) + 25.0
+        # 2. Jeśli auto już stoi / prawie stoi przed linią stopu, znaczy że ustąpiło pierwszeństwa
+        if v.speed < 15.0:
+            continue
+
+        # 3. Jadące auto zbyt blisko zebry, by bezpiecznie wyhamować
+        stopping_dist = (v.speed * v.speed) / (2.0 * v.decel) + 20.0
         if v.direction == -1 and CROSSWALK_X_END < front_x < CROSSWALK_X_END + stopping_dist:
             return False
         if v.direction == 1 and CROSSWALK_X_START - stopping_dist < front_x < CROSSWALK_X_START:
