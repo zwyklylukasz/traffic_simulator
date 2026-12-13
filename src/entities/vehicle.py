@@ -8,15 +8,23 @@ from src.config import (
     WIDTH,
     HEIGHT,
     HORIZONTAL_LANES,
+    V_ROAD_LEFT,
+    V_ROAD_RIGHT,
     CROSSWALK_STOP_WEST,
     CROSSWALK_STOP_EAST,
+    INTERSECTION_STOP_WEST,
+    INTERSECTION_STOP_EAST,
+    NORTH_CROSSWALK_Y_END,
+    SOUTH_CROSSWALK_Y_START,
     VEHICLE_SPECS,
 )
 from src.core.road_network import TURN_PATHS, TURN_EXIT_DIR
 from src.core.collision import (
     find_front_vehicle_horizontal,
+    find_turning_obstacle_horizontal,
     is_lane_clear_for_change,
     has_pedestrian_hazard,
+    has_side_pedestrian_hazard,
     must_yield_at_intersection,
     find_front_vehicle_2d,
 )
@@ -24,6 +32,7 @@ from src.ui.sprites import load_or_create_vehicle_sprite, draw_vehicle_lights
 
 if TYPE_CHECKING:
     from src.entities.pedestrian import Pedestrian
+    from src.core.traffic_lights import TrafficLightController
 
 
 class Vehicle:
@@ -67,6 +76,14 @@ class Vehicle:
 
         # Oświetlenie i sprite
         self.base_sprite = load_or_create_vehicle_sprite(vehicle_type)
+        # Miękki cień pod pojazdem
+        self.shadow_sprite = pygame.Surface(self.base_sprite.get_size(), pygame.SRCALPHA)
+        pygame.draw.rect(
+            self.shadow_sprite,
+            (0, 0, 0, 75),
+            (2, 2, int(self.length) - 4, int(self.width) - 4),
+            border_radius=7,
+        )
         self.braking: bool = False
         self.blinker: str | None = None
         self.blink_timer: float = 0.0
@@ -94,19 +111,31 @@ class Vehicle:
         key = (self.lane, self.turn_intent)
         return TURN_PATHS[key][0][0]
 
-    def update(self, dt: float, vehicles: list[Vehicle], pedestrians: list[Pedestrian]) -> None:
+    def update(
+        self,
+        dt: float,
+        vehicles: list[Vehicle],
+        pedestrians: list[Pedestrian],
+        traffic_lights: TrafficLightController,
+    ) -> None:
         self.blink_timer += dt
         if self.lane_change_cooldown > 0.0:
             self.lane_change_cooldown -= dt
 
         if self.state in ("DRIVING", "CHANGING_LANE"):
-            self._update_horizontal(dt, vehicles, pedestrians)
+            self._update_horizontal(dt, vehicles, pedestrians, traffic_lights)
         elif self.state == "TURNING":
             self._update_turning(dt, vehicles)
         elif self.state == "EXITING_VERTICAL":
-            self._update_vertical(dt, vehicles)
+            self._update_vertical(dt, vehicles, pedestrians)
 
-    def _update_horizontal(self, dt: float, vehicles: list[Vehicle], pedestrians: list[Pedestrian]) -> None:
+    def _update_horizontal(
+            self,
+            dt: float,
+            vehicles: list[Vehicle],
+            pedestrians: list[Pedestrian],
+            traffic_lights: TrafficLightController,
+    ) -> None:
         target_speed = self.max_speed
         self.blinker = None
         self.waiting_at_intersection = False
@@ -149,17 +178,49 @@ class Vehicle:
                     stop_v = math.sqrt(max(0.0, 2.0 * self.decel * (dist_to_stop - 6.0)))
                     target_speed = min(target_speed, stop_v)
 
+        # 2b. Zabezpieczenie przed autem kończącym skręt w poprzek naszego pasa
+        turn_obs, obs_gap = find_turning_obstacle_horizontal(self, vehicles)
+        if turn_obs is not None and obs_gap < safe_gap + 40.0:
+            if obs_gap <= 14.0:
+                target_speed = 0.0
+            else:
+                obs_v = math.sqrt(max(0.0, 2.0 * self.decel * (obs_gap - 10.0)))
+                target_speed = min(target_speed, obs_v)
+
+        # 2c. Sygnalizacja świetlna na skrzyżowaniu
+        signal = traffic_lights.get_vehicle_signal(self.direction)
+        front_bumper = self.x + self.direction * (self.length * 0.5)
+        light_stop_x = INTERSECTION_STOP_WEST if self.direction == -1 else INTERSECTION_STOP_EAST
+        dist_to_light = (light_stop_x - front_bumper) * self.direction
+
+        must_stop_for_light = False
+        if signal in ("RED", "RED_YELLOW"):
+            # Zatrzymaj się tylko jeśli zderzak nie przekroczył jeszcze linii stopu
+            if -4.0 < dist_to_light < 245.0:
+                must_stop_for_light = True
+        elif signal == "YELLOW":
+            # Na żółtym hamuj tylko jeśli masz wystarczający dystans do bezpiecznego zatrzymania
+            min_brake_dist = (self.speed * self.speed) / (2.0 * self.decel) + 6.0
+            if max(10.0, min_brake_dist) <= dist_to_light < 245.0:
+                must_stop_for_light = True
+
+        if must_stop_for_light:
+            if dist_to_light <= 8.0:
+                target_speed = 0.0
+            else:
+                light_v = math.sqrt(max(0.0, 2.0 * self.decel * (dist_to_light - 5.0)))
+                target_speed = min(target_speed, light_v)
+
         # 3. Przygotowanie do skrętu na skrzyżowaniu
         if self.turn_intent != "straight":
             req_lane = self._required_lane_for_turn()
-            # Jeśli auto jest na niewłaściwym pasie przed skrzyżowaniem, próbuje zmienić pas
             if self.state == "DRIVING" and req_lane is not None and self.lane != req_lane:
-                in_prep_zone = (615.0 < self.x < 790.0 or self.x > 940.0) if self.direction == -1 else (55.0 < self.x < 365.0)
+                in_prep_zone = (615.0 < self.x < 790.0 or self.x > 940.0) if self.direction == -1 else (
+                            55.0 < self.x < 365.0)
                 if in_prep_zone and self.lane_change_cooldown <= 0.0:
                     if is_lane_clear_for_change(self, req_lane, vehicles):
                         self._start_lane_change(req_lane)
 
-            # Jeśli dotarliśmy do skrzyżowania na złym pasie — jedziemy bezpiecznie prosto
             if self.lane != req_lane:
                 missed_turn = (self.x <= 595.0) if self.direction == -1 else (self.x >= 385.0)
                 if missed_turn:
@@ -168,21 +229,28 @@ class Vehicle:
                 trigger_x = self._turn_trigger_x()
                 dist_to_turn = (trigger_x - self.x) * self.direction
 
-                if -10.0 <= dist_to_turn <= 165.0:
+                # Linia ustąpienia pierwszeństwa liczona od przedniego zderzaka (auto nie wystaje na skrzyżowanie)
+                front_bumper = self.x + self.direction * (self.length * 0.5)
+                yield_stop_x = (V_ROAD_RIGHT + 6.0) if self.direction == -1 else (V_ROAD_LEFT - 6.0)
+                dist_to_yield = (yield_stop_x - front_bumper) * self.direction
+
+                if -10.0 <= dist_to_turn <= 185.0:
                     self.blinker = self.turn_intent
-                    # Zwalnianie przed zakrętem
                     turn_speed = min(self.max_speed, 130.0)
                     target_speed = min(target_speed, turn_speed + max(0.0, dist_to_turn) * 0.45)
 
-                    # Ustępowanie pierwszeństwa (szczególnie przy skręcie w lewo)
-                    if must_yield_at_intersection(self, vehicles):
+                    # Ustępowanie pierwszeństwa tylko dopóki przód auta nie wjechał w głąb skrzyżowania
+                    if dist_to_yield > -8.0 and (
+                            must_stop_for_light
+                            or must_yield_at_intersection(self, vehicles, pedestrians, traffic_lights)
+                    ):
                         self.waiting_at_intersection = True
-                        if dist_to_turn <= 14.0:
+                        if dist_to_yield <= 6.0:
                             target_speed = 0.0
                         else:
-                            yield_v = math.sqrt(max(0.0, 2.0 * self.decel * (dist_to_turn - 8.0)))
+                            yield_v = math.sqrt(max(0.0, 2.0 * self.decel * (dist_to_yield - 4.0)))
                             target_speed = min(target_speed, yield_v)
-                    elif dist_to_turn <= 6.0:
+                    elif dist_to_turn <= 6.0 and not must_stop_for_light:
                         self._start_turn()
                         return
 
@@ -274,7 +342,7 @@ class Vehicle:
             self.blinker = None
             self.angle = 90.0 if self.exit_dir == "north" else -90.0
 
-    def _update_vertical(self, dt: float, vehicles: list[Vehicle]) -> None:
+    def _update_vertical(self, dt: float, vehicles: list[Vehicle], pedestrians: list[Pedestrian]) -> None:
         self.blinker = None
         target_speed = self.max_speed
 
@@ -285,6 +353,18 @@ class Vehicle:
                 target_speed = 0.0
             else:
                 target_speed = min(target_speed, min(front_car.speed, math.sqrt(max(0.0, 2.0 * self.decel * (gap - 12.0)))))
+
+        # Bezpiecznik przed pieszym kończącym przejście po bocznej zebrze
+        if self.exit_dir and has_side_pedestrian_hazard(self.exit_dir, pedestrians):
+            if self.exit_dir == "north":
+                dist_cw = (self.y - self.length * 0.5) - (NORTH_CROSSWALK_Y_END + 6.0)
+            else:
+                dist_cw = (SOUTH_CROSSWALK_Y_START - 6.0) - (self.y + self.length * 0.5)
+            if -4.0 < dist_cw < 120.0:
+                if dist_cw <= 6.0:
+                    target_speed = 0.0
+                else:
+                    target_speed = min(target_speed, math.sqrt(max(0.0, 2.0 * self.decel * (dist_cw - 4.0))))
 
         self._apply_acceleration(target_speed, dt)
         vy = -1.0 if self.exit_dir == "north" else 1.0
@@ -302,6 +382,10 @@ class Vehicle:
             self.braking = target_speed < 5.0
 
     def draw(self, surface: pygame.Surface) -> None:
+        rotated_shadow = pygame.transform.rotate(self.shadow_sprite, self.angle)
+        shadow_rect = rotated_shadow.get_rect(center=(int(self.x) + 4, int(self.y) + 5))
+        surface.blit(rotated_shadow, shadow_rect)
+
         blink_on = int(self.blink_timer * 4.0) % 2 == 0
         lit_sprite = draw_vehicle_lights(self.base_sprite, self.braking, self.blinker, blink_on)
         rotated = pygame.transform.rotate(lit_sprite, self.angle)

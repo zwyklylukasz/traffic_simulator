@@ -53,6 +53,19 @@ CROSSWALK_CENTER_X = (CROSSWALK_X_START + CROSSWALK_X_END) // 2
 CROSSWALK_STOP_WEST = CROSSWALK_X_END + 24    # linia stopu dla aut jadących w lewo
 CROSSWALK_STOP_EAST = CROSSWALK_X_START - 24  # linia stopu dla aut jadących w prawo
 
+# Linie zatrzymania przed skrzyżowaniem (sygnalizacja świetlna)
+INTERSECTION_STOP_WEST = V_ROAD_RIGHT + 20   # 580: górna jezdnia (w lewo)
+INTERSECTION_STOP_EAST = V_ROAD_LEFT - 20    # 400: dolna jezdnia (w prawo)
+
+# Nowe przejścia dla pieszych na bocznych ulicach (objęte sygnalizacją)
+NORTH_CROSSWALK_Y_START = 144
+NORTH_CROSSWALK_Y_END = 190
+NORTH_CROSSWALK_CENTER_Y = (NORTH_CROSSWALK_Y_START + NORTH_CROSSWALK_Y_END) // 2
+
+SOUTH_CROSSWALK_Y_START = 530
+SOUTH_CROSSWALK_Y_END = 576
+SOUTH_CROSSWALK_CENTER_Y = (SOUTH_CROSSWALK_Y_START + SOUTH_CROSSWALK_Y_END) // 2
+
 # Parametry pojazdów (prędkości w px/s)
 VEHICLE_SPECS = {
     "slow": {

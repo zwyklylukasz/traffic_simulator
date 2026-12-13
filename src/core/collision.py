@@ -9,11 +9,18 @@ from src.config import (
     H_ROAD_BOTTOM,
     V_ROAD_LEFT,
     V_ROAD_RIGHT,
+    INTERSECTION_STOP_WEST,
+    INTERSECTION_STOP_EAST,
+    NORTH_CROSSWALK_Y_START,
+    NORTH_CROSSWALK_Y_END,
+    SOUTH_CROSSWALK_Y_START,
+    SOUTH_CROSSWALK_Y_END,
 )
 
 if TYPE_CHECKING:
     from src.entities.vehicle import Vehicle
     from src.entities.pedestrian import Pedestrian
+    from src.core.traffic_lights import TrafficLightController
 
 
 def find_front_vehicle_horizontal(
@@ -82,7 +89,7 @@ def is_lane_clear_for_change(
 def has_pedestrian_hazard(vehicle: Vehicle, pedestrians: list[Pedestrian]) -> bool:
     """Sprawdza, czy pieszy wchodzi na jezdnię pojazdu lub po niej idzie (z uwzględnieniem kierunku marszu)."""
     for ped in pedestrians:
-        if not (CROSSWALK_X_START - 20 <= ped.x <= CROSSWALK_X_END + 20):
+        if ped.crosswalk != "main":
             continue
 
         if vehicle.direction == -1:  # Górna jezdnia (y: 220..360)
@@ -142,49 +149,132 @@ def can_pedestrian_enter_carriageway(
     return True
 
 
-def must_yield_at_intersection(vehicle: Vehicle, vehicles: list[Vehicle]) -> bool:
-    """Logika ustępowania pierwszeństwa przy skręcie w lewo (i ochrona strefy skrzyżowania)."""
+def has_side_pedestrian_hazard(exit_dir: str, pedestrians: list[Pedestrian]) -> bool:
+    """Sprawdza, czy pieszy znajduje się fizycznie na asfalcie bocznego przejścia (północ/południe)."""
+    for ped in pedestrians:
+        if ped.crosswalk != exit_dir:
+            continue
+        if V_ROAD_LEFT - 6.0 <= ped.x <= V_ROAD_RIGHT + 6.0:
+            return True
+    return False
+
+
+def can_pedestrian_enter_side_crosswalk(crosswalk: str, vehicles: list[Vehicle]) -> bool:
+    """Bezpiecznik: pieszy na bocznym przejściu nie wchodzi pod auto opuszczające skrzyżowanie."""
+    cw_top, cw_bottom = (
+        (NORTH_CROSSWALK_Y_START, NORTH_CROSSWALK_Y_END)
+        if crosswalk == "north"
+        else (SOUTH_CROSSWALK_Y_START, SOUTH_CROSSWALK_Y_END)
+    )
+    for v in vehicles:
+        if v.state == "EXITING_VERTICAL" and v.exit_dir == crosswalk:
+            v_top = v.y - v.length * 0.5
+            v_bottom = v.y + v.length * 0.5
+            # Jeśli auto jest na pasach lub tuż przed nimi (i nie zdąży stanąć)
+            if crosswalk == "north":
+                if v_top <= cw_bottom + 45.0 and v_bottom >= cw_top - 8.0:
+                    return False
+            else:
+                if v_bottom >= cw_top - 45.0 and v_top <= cw_bottom + 8.0:
+                    return False
+        elif v.state == "TURNING" and v.exit_dir == crosswalk:
+            return False
+    return True
+
+
+def must_yield_at_intersection(
+    vehicle: Vehicle,
+    vehicles: list[Vehicle],
+    pedestrians: list[Pedestrian],
+    traffic_lights: TrafficLightController,
+) -> bool:
+    """Sprawdza realne konflikty na skrzyżowaniu z uwzględnieniem świateł i bocznych przejść."""
+    my_exit = "south" if (vehicle.lane, vehicle.turn_intent) in ((1, "left"), (3, "right")) else "north"
+
+    # 1. Jeśli na docelowym bocznym przejściu nadal idzie pieszy, poczekaj przed wjazdem w skręt
+    if has_side_pedestrian_hazard(my_exit, pedestrians):
+        return True
+
+    opp_signal = traffic_lights.get_vehicle_signal(-vehicle.direction)
+
     for other in vehicles:
         if other is vehicle:
             continue
 
-        # Jeśli inne auto właśnie skręca przez środek skrzyżowania — poczekaj
+        # 2. Inne auto skręca na ten sam wylot
         if other.state == "TURNING":
-            return True
+            if other.exit_dir == my_exit:
+                return True
+            continue
 
-        if vehicle.turn_intent == "left":
-            # Ustąp pierwszeństwa pojazdom z naprzeciwka jadącym prosto lub w prawo
-            if other.direction == -vehicle.direction and other.state in ("DRIVING", "CHANGING_LANE"):
-                # Jeśli oba auta czekają na skręt w lewo, pierwszeństwo ma auto o niższym ID (brak zakleszczenia)
-                if other.turn_intent == "left" and other.waiting_at_intersection and vehicle.id < other.id:
+        # 3. Auto z naprzeciwka (istotne tylko jeśli ma zielone LUB już wjechało za linię stopu na żółtym)
+        if vehicle.turn_intent == "left" and other.direction == -vehicle.direction:
+            if other.state in ("DRIVING", "CHANGING_LANE") and other.turn_intent != "left":
+                other_front = other.x + other.direction * (other.length * 0.5)
+                other_rear = other.x - other.direction * (other.length * 0.5)
+                opp_stop = INTERSECTION_STOP_EAST if other.direction == 1 else INTERSECTION_STOP_WEST
+                past_stop_line = (other_front > opp_stop + 4.0) if other.direction == 1 else (other_front < opp_stop - 4.0)
+
+                if opp_signal != "GREEN" and not past_stop_line:
                     continue
 
+                approach = min(255.0, max(125.0, other.speed * 1.25 + 55.0))
                 if vehicle.direction == -1:
-                    # Skręcamy z górnej jezdni na południe — sprawdzamy auta nadjeżdżające z lewej (wschód)
-                    if 210.0 <= other.x <= V_ROAD_RIGHT + 35.0:
+                    if other_front >= V_ROAD_LEFT - approach and other_rear <= V_ROAD_RIGHT + 10.0:
                         return True
                 else:
-                    # Skręcamy z dolnej jezdni na północ — sprawdzamy auta nadjeżdżające z prawej (zachód)
-                    if V_ROAD_LEFT - 35.0 <= other.x <= 770.0:
+                    if other_front <= V_ROAD_RIGHT + approach and other_rear >= V_ROAD_LEFT - 10.0:
                         return True
 
-        # Sprawdź czy pas wylotowy drogi pionowej nie jest zablokowany tuż za łukiem
-        if other.state == "EXITING_VERTICAL":
-            target_exit = "south" if (vehicle.lane, vehicle.turn_intent) in ((1, "left"), (3, "right")) else "north"
-            if other.exit_dir == target_exit:
-                if target_exit == "north" and 130.0 <= other.y <= 320.0:
-                    return True
-                if target_exit == "south" and 400.0 <= other.y <= 590.0:
-                    return True
+        # 4. Zablokowany wylot za łukiem
+        if other.state == "EXITING_VERTICAL" and other.exit_dir == my_exit:
+            if my_exit == "north" and (H_ROAD_TOP - 95.0) <= other.y <= (H_ROAD_TOP + 20.0):
+                return True
+            if my_exit == "south" and (H_ROAD_BOTTOM - 20.0) <= other.y <= (H_ROAD_BOTTOM + 95.0):
+                return True
 
     return False
+
+
+def find_turning_obstacle_horizontal(
+    vehicle: Vehicle,
+    vehicles: list[Vehicle],
+) -> tuple[Vehicle | None, float]:
+    """Wykrywa auto kończące skręt w poprzek pasa pojazdu jadącego prosto przez skrzyżowanie."""
+    closest: Vehicle | None = None
+    min_gap = float("inf")
+
+    for other in vehicles:
+        if other is vehicle or other.state != "TURNING":
+            continue
+        # Dwa przeciwne lewoskręty nie wchodzą sobie w drogę
+        if vehicle.turn_intent == "left" and other.turn_intent == "left" and other.direction == -vehicle.direction:
+            continue
+        # Auto skręcające w ten sam kierunek z sąsiedniego pasa (np. prawoskręt z pasa 0 przy jeździe pasem 1)
+        if other.direction == vehicle.direction and other.lane != vehicle.lane:
+            continue
+
+        # Czy skręcające auto fizycznie nachodzi na wysokość (Y) naszego pasa?
+        if abs(other.y - vehicle.y) > (vehicle.width * 0.5 + other.length * 0.42):
+            continue
+
+        dx = (other.x - vehicle.x) * vehicle.direction
+        if dx <= 0:
+            continue
+
+        gap = dx - (vehicle.length * 0.5 + other.length * 0.45)
+        if gap < min_gap:
+            min_gap = gap
+            closest = other
+
+    return closest, min_gap
 
 
 def find_front_vehicle_2d(
     vehicle: Vehicle,
     vehicles: list[Vehicle],
 ) -> tuple[Vehicle | None, float]:
-    """Uniwersalny czujnik 2D (dla aut w trakcie skrętu i na drodze pionowej)."""
+    """Czujnik 2D śledzący wyłącznie pojazdy na tym samym wylocie (brak fałszywych zatrzymań przy mijaniu)."""
     rad = math.radians(vehicle.angle)
     fx = math.cos(rad)
     fy = -math.sin(rad)
@@ -194,6 +284,9 @@ def find_front_vehicle_2d(
 
     for other in vehicles:
         if other is vehicle:
+            continue
+        # Sprawdzaj tylko auta jadące w tym samym kierunku wylotowym
+        if other.state not in ("TURNING", "EXITING_VERTICAL") or other.exit_dir != vehicle.exit_dir:
             continue
 
         dx = other.x - vehicle.x
