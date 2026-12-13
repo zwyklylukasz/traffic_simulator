@@ -86,11 +86,14 @@ class Simulation:
         return True
 
     def spawn_pedestrian(self) -> None:
-        self.pedestrians.append(Pedestrian(crosswalk="main"))
+        self.pedestrians.append(Pedestrian(mode="main"))
 
     def spawn_side_pedestrian(self) -> None:
         side = random.choice(("north", "south"))
-        self.pedestrians.append(Pedestrian(crosswalk=side))
+        self.pedestrians.append(Pedestrian(mode=side))
+
+    def spawn_strolling_pedestrian(self) -> None:
+        self.pedestrians.append(Pedestrian(mode="stroll"))
 
     def _collect_signal_demand(self) -> dict[str, bool]:
         demand = {"west": False, "east": False, "north": False, "south": False, "ped": False}

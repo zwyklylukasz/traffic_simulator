@@ -140,23 +140,23 @@ class TrafficLightController:
         blink_on = int(self.elapsed * 3.2) % 2 == 0
         ped_blink_on = int(self.elapsed * 4.5) % 2 == 0
 
-        # Sygnalizatory głównej jezdni (poziome)
-        self._draw_vehicle_signal(surface, INTERSECTION_STOP_WEST + 24, H_ROAD_TOP - 14, west_state, blink_on, vertical=False)
-        self._draw_vehicle_signal(surface, V_ROAD_LEFT - 28, H_ROAD_BOTTOM + 14, east_state, blink_on, vertical=False)
+        # Sygnalizatory głównej jezdni — na skraju pasa zieleni (poza chodnikiem)
+        self._draw_vehicle_signal(surface, INTERSECTION_STOP_WEST + 26, H_ROAD_TOP - 34, west_state, blink_on, vertical=False)
+        self._draw_vehicle_signal(surface, V_ROAD_LEFT - 68, H_ROAD_BOTTOM + 33, east_state, blink_on, vertical=False)
 
-        # Sygnalizatory bocznych ulic (pionowe, przed liniami zatrzymania)
-        self._draw_vehicle_signal(surface, V_ROAD_LEFT - 14, INTERSECTION_STOP_NORTH - 24, north_state, blink_on, vertical=True)
-        self._draw_vehicle_signal(surface, V_ROAD_RIGHT + 14, INTERSECTION_STOP_SOUTH + 24, south_state, blink_on, vertical=True)
+        # Sygnalizatory bocznych ulic — na skraju pasa zieleni (poza chodnikiem)
+        self._draw_vehicle_signal(surface, V_ROAD_LEFT - 34, INTERSECTION_STOP_NORTH - 24, north_state, blink_on, vertical=True)
+        self._draw_vehicle_signal(surface, V_ROAD_RIGHT + 34, INTERSECTION_STOP_SOUTH + 24, south_state, blink_on, vertical=True)
 
-        # Sygnalizatory dla pieszych — boczne przejścia (północ / południe)
-        for px in (V_ROAD_LEFT - 12, V_ROAD_RIGHT + 12):
+        # Sygnalizatory dla pieszych — boczne przejścia (odsunięte poza chodnik na pas zieleni)
+        for px in (V_ROAD_LEFT - 34, V_ROAD_RIGHT + 34):
             self._draw_pedestrian_signal(surface, px, NORTH_CROSSWALK_CENTER_Y, ped_state, ped_blink_on)
             self._draw_pedestrian_signal(surface, px, SOUTH_CROSSWALK_CENTER_Y, ped_state, ped_blink_on)
 
-        # Sygnalizatory dla pieszych — główne przejście (prawa strona skrzyżowania)
+        # Sygnalizatory dla pieszych — główne przejście (poza poziomym chodnikiem)
         east_ped_x = CROSSWALK_X_END + 10
-        self._draw_pedestrian_signal(surface, east_ped_x, H_ROAD_TOP - 14, ped_state, ped_blink_on)
-        self._draw_pedestrian_signal(surface, east_ped_x, H_ROAD_BOTTOM + 14, ped_state, ped_blink_on)
+        self._draw_pedestrian_signal(surface, east_ped_x, H_ROAD_TOP - 36, ped_state, ped_blink_on)
+        self._draw_pedestrian_signal(surface, east_ped_x, H_ROAD_BOTTOM + 36, ped_state, ped_blink_on)
 
     def _draw_vehicle_signal(
         self,

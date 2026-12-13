@@ -1,19 +1,18 @@
 from __future__ import annotations
+import math
 import random
 from typing import TYPE_CHECKING
 import pygame
 from src.config import (
-    CROSSWALK_CENTER_X,
     H_ROAD_TOP,
     H_ROAD_MID,
     H_ROAD_BOTTOM,
     V_ROAD_LEFT,
     V_ROAD_RIGHT,
-    NORTH_CROSSWALK_CENTER_Y,
-    SOUTH_CROSSWALK_CENTER_Y,
     PEDESTRIAN_SPEED,
 )
-from src.ui.sprites import load_or_create_pedestrian_frames
+from src.core.sidewalk_graph import build_stroll_route, build_crosswalk_route
+from src.ui.sprites import load_or_create_pedestrian_frames, PEDESTRIAN_JACKETS
 from src.core.collision import (
     can_pedestrian_enter_carriageway,
     can_pedestrian_enter_side_crosswalk,
@@ -25,33 +24,74 @@ if TYPE_CHECKING:
 
 
 class Pedestrian:
-    def __init__(self, crosswalk: str = "main", direction: int | None = None) -> None:
-        self.crosswalk = crosswalk
-        self.direction = direction if direction in (-1, 1) else random.choice((-1, 1))
-        self.speed = PEDESTRIAN_SPEED + random.uniform(-4.0, 6.0)
-
-        if self.crosswalk == "main":
-            self.x = float(CROSSWALK_CENTER_X + random.randint(-15, 15))
-            self.y = float(H_ROAD_TOP - 22) if self.direction == 1 else float(H_ROAD_BOTTOM + 22)
+    def __init__(self, mode: str = "stroll") -> None:
+        """mode: 'stroll' (spacer od krawędzi mapy) | 'main' | 'north' | 'south'."""
+        if mode == "stroll":
+            raw_segments = build_stroll_route()
         else:
-            center_y = NORTH_CROSSWALK_CENTER_Y if self.crosswalk == "north" else SOUTH_CROSSWALK_CENTER_Y
-            self.y = float(center_y + random.randint(-13, 13))
-            self.x = float(V_ROAD_LEFT - 18) if self.direction == 1 else float(V_ROAD_RIGHT + 18)
+            raw_segments = build_crosswalk_route(mode)
 
-        self.frames = load_or_create_pedestrian_frames()
-        self.frame_idx = 0
-        self.anim_timer = 0.0
-        self.is_moving = True
+        # Delikatne przesunięcie na chodniku/zebrze, żeby piesi nie chodzili dokładnie po jednej linii
+        off_x = random.uniform(-4.5, 4.5)
+        off_y = random.uniform(-4.5, 4.5)
+        self.segments: list[tuple[tuple[float, float], tuple[float, float], str | None]] = [
+            ((p0[0] + off_x, p0[1] + off_y), (p1[0] + off_x, p1[1] + off_y), cw)
+            for p0, p1, cw in raw_segments
+        ]
+        self.seg_idx: int = 0
+        self.finished: bool = False
 
-    def is_waiting_for_signal(self) -> bool:
-        """Zwraca True, gdy pieszy stoi lub dochodzi do krawężnika i potrzebuje zielonego światła."""
+        start_pt = self.segments[0][0]
+        self.x: float = start_pt[0]
+        self.y: float = start_pt[1]
+        self.speed: float = PEDESTRIAN_SPEED + random.uniform(-5.0, 8.0)
+
+        # Aktywne przejście (None podczas zwykłego spaceru po chodniku)
+        self.crosswalk: str | None = None
+        self.direction: int = 1
+        self.facing_angle: float = 0.0
+        self._sync_segment_state()
+
+        self.frames = load_or_create_pedestrian_frames(random.randrange(len(PEDESTRIAN_JACKETS)))
+        self.frame_idx: int = 0
+        self.anim_timer: float = 0.0
+        self.is_moving: bool = True
+
+    def _sync_segment_state(self) -> None:
+        if self.seg_idx >= len(self.segments):
+            self.finished = True
+            self.crosswalk = None
+            return
+
+        p0, p1, cw = self.segments[self.seg_idx]
+        self.crosswalk = cw
+        dx = p1[0] - p0[0]
+        dy = p1[1] - p0[1]
+
+        if cw == "main":
+            self.direction = 1 if dy >= 0 else -1
+        elif cw in ("north", "south"):
+            self.direction = 1 if dx >= 0 else -1
+        else:
+            self.direction = 1 if (dx + dy) >= 0 else -1
+
+        if abs(dx) > 1e-4 or abs(dy) > 1e-4:
+            self.facing_angle = math.degrees(math.atan2(dx, dy))
+
+    def _is_at_crosswalk_curb(self) -> bool:
         if self.crosswalk == "main":
             if self.direction == 1:
-                return H_ROAD_TOP - 24.0 <= self.y <= H_ROAD_TOP - 2.0
-            return H_ROAD_BOTTOM + 2.0 <= self.y <= H_ROAD_BOTTOM + 24.0
-        if self.direction == 1:
-            return V_ROAD_LEFT - 20.0 <= self.x <= V_ROAD_LEFT - 2.0
-        return V_ROAD_RIGHT + 2.0 <= self.x <= V_ROAD_RIGHT + 20.0
+                return H_ROAD_TOP - 18.0 <= self.y <= H_ROAD_TOP - 5.0
+            return H_ROAD_BOTTOM + 5.0 <= self.y <= H_ROAD_BOTTOM + 18.0
+        if self.crosswalk in ("north", "south"):
+            if self.direction == 1:
+                return V_ROAD_LEFT - 18.0 <= self.x <= V_ROAD_LEFT - 5.0
+            return V_ROAD_RIGHT + 5.0 <= self.x <= V_ROAD_RIGHT + 18.0
+        return False
+
+    def is_waiting_for_signal(self) -> bool:
+        """Zgłasza zapotrzebowanie na zielone światło tylko gdy pieszy stoi przed zebrą."""
+        return self.crosswalk is not None and self._is_at_crosswalk_curb()
 
     def update(
         self,
@@ -59,98 +99,80 @@ class Pedestrian:
         vehicles: list[Vehicle],
         traffic_lights: TrafficLightController,
     ) -> None:
+        if self.finished:
+            return
+
+        waiting = False
+        hurry = 1.0
+
         if self.crosswalk == "main":
-            self._update_main_crosswalk(dt, vehicles, traffic_lights)
-        else:
-            self._update_side_crosswalk(dt, vehicles, traffic_lights)
+            at_curb = self._is_at_crosswalk_curb()
+            if traffic_lights.enabled:
+                if at_curb:
+                    target_upper = self.direction == 1
+                    if not traffic_lights.can_pedestrian_enter():
+                        waiting = True
+                    elif not can_pedestrian_enter_carriageway(self, target_upper=target_upper, vehicles=vehicles):
+                        waiting = True
+                elif H_ROAD_TOP - 4.0 < self.y < H_ROAD_BOTTOM + 4.0:
+                    if traffic_lights.get_pedestrian_signal() != "GREEN":
+                        hurry = 1.38
+            else:
+                if at_curb:
+                    target_upper = self.direction == 1
+                    if not can_pedestrian_enter_carriageway(self, target_upper=target_upper, vehicles=vehicles):
+                        waiting = True
+                elif self.direction == 1 and (H_ROAD_MID - 12.0 <= self.y <= H_ROAD_MID - 2.0):
+                    if not can_pedestrian_enter_carriageway(self, target_upper=False, vehicles=vehicles):
+                        waiting = True
+                elif self.direction == -1 and (H_ROAD_MID + 2.0 <= self.y <= H_ROAD_MID + 12.0):
+                    if not can_pedestrian_enter_carriageway(self, target_upper=True, vehicles=vehicles):
+                        waiting = True
 
-    def _update_main_crosswalk(
-        self,
-        dt: float,
-        vehicles: list[Vehicle],
-        traffic_lights: TrafficLightController,
-    ) -> None:
-        waiting = False
-        if traffic_lights.enabled:
-            # Tryb Z SYGNALIZACJĄ: czekaj na krawężniku na zielone, potem przejdź płynnie przez całą jezdnię
-            at_curb = (
-                (H_ROAD_TOP - 16.0 <= self.y <= H_ROAD_TOP - 5.0)
-                if self.direction == 1
-                else (H_ROAD_BOTTOM + 5.0 <= self.y <= H_ROAD_BOTTOM + 16.0)
-            )
+        elif self.crosswalk in ("north", "south"):
+            at_curb = self._is_at_crosswalk_curb()
             if at_curb:
-                target_upper = self.direction == 1
-                if not traffic_lights.can_pedestrian_enter():
+                if traffic_lights.enabled and not traffic_lights.can_pedestrian_enter():
                     waiting = True
-                elif not can_pedestrian_enter_carriageway(self, target_upper=target_upper, vehicles=vehicles):
+                elif not can_pedestrian_enter_side_crosswalk(self.crosswalk, vehicles):
                     waiting = True
-
-            self.is_moving = not waiting
-            if self.is_moving:
-                on_road = H_ROAD_TOP - 4.0 < self.y < H_ROAD_BOTTOM + 4.0
-                hurry = 1.38 if (on_road and traffic_lights.get_pedestrian_signal() != "GREEN") else 1.0
-                self.y += self.direction * self.speed * hurry * dt
-                self._advance_animation(dt * hurry)
-            else:
-                self.frame_idx = 0
-        else:
-            # Tryb BEZ SYGNALIZACJI: sprawdzaj bezpieczeństwo przy krawężniku i na środkowej linii
-            if self.direction == 1:
-                if H_ROAD_TOP - 16.0 <= self.y <= H_ROAD_TOP - 5.0:
-                    if not can_pedestrian_enter_carriageway(self, target_upper=True, vehicles=vehicles):
-                        waiting = True
-                elif H_ROAD_MID - 12.0 <= self.y <= H_ROAD_MID - 2.0:
-                    if not can_pedestrian_enter_carriageway(self, target_upper=False, vehicles=vehicles):
-                        waiting = True
-            else:
-                if H_ROAD_BOTTOM + 5.0 <= self.y <= H_ROAD_BOTTOM + 16.0:
-                    if not can_pedestrian_enter_carriageway(self, target_upper=False, vehicles=vehicles):
-                        waiting = True
-                elif H_ROAD_MID + 2.0 <= self.y <= H_ROAD_MID + 12.0:
-                    if not can_pedestrian_enter_carriageway(self, target_upper=True, vehicles=vehicles):
-                        waiting = True
-
-            self.is_moving = not waiting
-            if self.is_moving:
-                self.y += self.direction * self.speed * dt
-                self._advance_animation(dt)
-            else:
-                self.frame_idx = 0
-
-    def _update_side_crosswalk(
-        self,
-        dt: float,
-        vehicles: list[Vehicle],
-        traffic_lights: TrafficLightController,
-    ) -> None:
-        waiting = False
-        at_curb = (
-            (V_ROAD_LEFT - 14.0 <= self.x <= V_ROAD_LEFT - 4.0)
-            if self.direction == 1
-            else (V_ROAD_RIGHT + 4.0 <= self.x <= V_ROAD_RIGHT + 14.0)
-        )
-
-        if at_curb:
-            if traffic_lights.enabled and not traffic_lights.can_pedestrian_enter():
-                waiting = True
-            elif not can_pedestrian_enter_side_crosswalk(self.crosswalk, vehicles):
-                waiting = True
+            elif traffic_lights.enabled and (V_ROAD_LEFT - 4.0 < self.x < V_ROAD_RIGHT + 4.0):
+                if traffic_lights.get_pedestrian_signal() != "GREEN":
+                    hurry = 1.32
 
         self.is_moving = not waiting
-        if self.is_moving:
-            on_road = V_ROAD_LEFT - 4.0 < self.x < V_ROAD_RIGHT + 4.0
-            hurry = (
-                1.30
-                if (traffic_lights.enabled and on_road and traffic_lights.get_pedestrian_signal() != "GREEN")
-                else 1.0
-            )
-            self.x += self.direction * self.speed * hurry * dt
-            self._advance_animation(dt * hurry)
-        else:
+        if not self.is_moving:
             self.frame_idx = 0
+            return
 
-    def _advance_animation(self, dt: float) -> None:
-        self.anim_timer += dt
+        # Przesunięcie wzdłuż bieżącego odcinka trasy
+        move_dist = self.speed * hurry * dt
+        while move_dist > 0.0 and not self.finished:
+            _, target, _ = self.segments[self.seg_idx]
+            dx = target[0] - self.x
+            dy = target[1] - self.y
+            dist = math.hypot(dx, dy)
+
+            if dist <= 1e-4:
+                self.seg_idx += 1
+                self._sync_segment_state()
+                continue
+
+            self.facing_angle = math.degrees(math.atan2(dx, dy))
+            if move_dist >= dist:
+                self.x, self.y = target
+                move_dist -= dist
+                self.seg_idx += 1
+                self._sync_segment_state()
+                # Po wejściu na krawężnik przejścia zatrzymaj pętlę w tej klatce, by sprawdzić światła/auta
+                if self.crosswalk is not None:
+                    break
+            else:
+                self.x += (dx / dist) * move_dist
+                self.y += (dy / dist) * move_dist
+                move_dist = 0.0
+
+        self.anim_timer += dt * hurry
         if self.anim_timer >= 0.14:
             self.anim_timer = 0.0
             self.frame_idx = (self.frame_idx + 1) % len(self.frames)
@@ -160,17 +182,9 @@ class Pedestrian:
         pygame.draw.ellipse(shadow, (0, 0, 0, 70), (0, 0, 16, 16))
         surface.blit(shadow, shadow.get_rect(center=(int(self.x) + 3, int(self.y) + 4)))
 
-        frame = self.frames[self.frame_idx]
-        if self.crosswalk == "main":
-            if self.direction == -1:
-                frame = pygame.transform.flip(frame, False, True)
-        else:
-            frame = pygame.transform.rotate(frame, 90 if self.direction == 1 else -90)
-
+        frame = pygame.transform.rotate(self.frames[self.frame_idx], self.facing_angle)
         rect = frame.get_rect(center=(int(self.x), int(self.y)))
         surface.blit(frame, rect)
 
     def is_offscreen(self) -> bool:
-        if self.crosswalk == "main":
-            return self.y > H_ROAD_BOTTOM + 30 if self.direction == 1 else self.y < H_ROAD_TOP - 30
-        return self.x > V_ROAD_RIGHT + 30 if self.direction == 1 else self.x < V_ROAD_LEFT - 30
+        return self.finished

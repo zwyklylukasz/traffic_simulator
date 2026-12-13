@@ -17,9 +17,9 @@ class TrafficSpawner:
 
     PED_PRESETS: dict[str, tuple[float, float, int] | None] = {
         "off": None,
-        "low": (6.0, 10.0, 4),
-        "medium": (3.2, 5.8, 8),
-        "high": (1.8, 3.4, 13),
+        "low": (4.5, 7.5, 6),
+        "medium": (2.2, 4.2, 12),
+        "high": (1.1, 2.2, 20),
     }
 
     VEHICLE_TYPES = ["slow", "average", "fast"]
@@ -107,9 +107,5 @@ class TrafficSpawner:
             self._ped_timer = 0.8
             return
 
-        if random.random() < 0.55:
-            simulation.spawn_pedestrian()
-        else:
-            simulation.spawn_side_pedestrian()
-
+        simulation.spawn_strolling_pedestrian()
         self._ped_timer = random.uniform(min_t, max_t)

@@ -116,20 +116,19 @@ class HUD:
                 )
 
         # 5. Manual Spawn — Piesi
-        self.menu_buttons.append(
-            Button(
-                pygame.Rect(x0, 490, 119, 28),
-                "Main Zebra",
-                self.simulation.spawn_pedestrian,
+        ped_buttons = [
+            ("Stroll", self.simulation.spawn_strolling_pedestrian),
+            ("Main CW", self.simulation.spawn_pedestrian),
+            ("Side CW", self.simulation.spawn_side_pedestrian),
+        ]
+        for idx, (label, cb) in enumerate(ped_buttons):
+            self.menu_buttons.append(
+                Button(
+                    pygame.Rect(x0 + idx * 83, 490, 78, 28),
+                    label,
+                    cb,
+                )
             )
-        )
-        self.menu_buttons.append(
-            Button(
-                pygame.Rect(x0 + 125, 490, 119, 28),
-                "Side Zebra",
-                self.simulation.spawn_side_pedestrian,
-            )
-        )
 
         # 6. Czyszczenie planszy
         self.menu_buttons.append(
