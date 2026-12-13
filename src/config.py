@@ -46,18 +46,14 @@ VERTICAL_LANES = {
     "north": V_ROAD_MID + LANE_WIDTH // 2,   # 525: ruch w górę
 }
 
-# Przejście dla pieszych (po prawej stronie skrzyżowania)
-CROSSWALK_X_START = 820
-CROSSWALK_X_END = 900
+# Główne przejście dla pieszych (prawa strona skrzyżowania)
+CROSSWALK_X_START = 582
+CROSSWALK_X_END = 630
 CROSSWALK_CENTER_X = (CROSSWALK_X_START + CROSSWALK_X_END) // 2
-CROSSWALK_STOP_WEST = CROSSWALK_X_END + 24    # linia stopu dla aut jadących w lewo
-CROSSWALK_STOP_EAST = CROSSWALK_X_START - 24  # linia stopu dla aut jadących w prawo
+CROSSWALK_STOP_WEST = CROSSWALK_X_END + 20    # 650: linia stopu górnej jezdni (przed zebrą)
+CROSSWALK_STOP_EAST = CROSSWALK_X_START - 14  # 568: linia stopu dolnej jezdni przed zebrą (przy wył. światłach)
 
-# Linie zatrzymania przed skrzyżowaniem (sygnalizacja świetlna)
-INTERSECTION_STOP_WEST = V_ROAD_RIGHT + 20   # 580: górna jezdnia (w lewo)
-INTERSECTION_STOP_EAST = V_ROAD_LEFT - 20    # 400: dolna jezdnia (w prawo)
-
-# Nowe przejścia dla pieszych na bocznych ulicach (objęte sygnalizacją)
+# Przejścia dla pieszych na bocznych ulicach (północ / południe)
 NORTH_CROSSWALK_Y_START = 144
 NORTH_CROSSWALK_Y_END = 190
 NORTH_CROSSWALK_CENTER_Y = (NORTH_CROSSWALK_Y_START + NORTH_CROSSWALK_Y_END) // 2
@@ -65,6 +61,12 @@ NORTH_CROSSWALK_CENTER_Y = (NORTH_CROSSWALK_Y_START + NORTH_CROSSWALK_Y_END) // 
 SOUTH_CROSSWALK_Y_START = 530
 SOUTH_CROSSWALK_Y_END = 576
 SOUTH_CROSSWALK_CENTER_Y = (SOUTH_CROSSWALK_Y_START + SOUTH_CROSSWALK_Y_END) // 2
+
+# Linie zatrzymania przed skrzyżowaniem (sygnalizacja świetlna)
+INTERSECTION_STOP_WEST = CROSSWALK_STOP_WEST            # 650: wspólna linia przed prawą zebrą
+INTERSECTION_STOP_EAST = V_ROAD_LEFT - 20               # 400: linia przed skrzyżowaniem dla dolnej jezdni
+INTERSECTION_STOP_NORTH = NORTH_CROSSWALK_Y_START - 14  # 130: wlot z północy (przed północną zebrą)
+INTERSECTION_STOP_SOUTH = SOUTH_CROSSWALK_Y_END + 14    # 590: wlot z południa (przed południową zebrą)
 
 # Parametry pojazdów (prędkości w px/s)
 VEHICLE_SPECS = {

@@ -19,6 +19,8 @@ from src.config import (
     CROSSWALK_STOP_EAST,
     INTERSECTION_STOP_WEST,
     INTERSECTION_STOP_EAST,
+    INTERSECTION_STOP_NORTH,
+    INTERSECTION_STOP_SOUTH,
     NORTH_CROSSWALK_Y_START,
     NORTH_CROSSWALK_Y_END,
     SOUTH_CROSSWALK_Y_START,
@@ -89,7 +91,7 @@ def resample_by_arc_length(points: list[tuple[float, float]], step: float = 2.0)
 # Trajektorie środków pojazdów:
 # - prawoskręty: dokładne ćwiartki okręgu (r = 35 px)
 # - lewoskręty: ściśle wypukłe krzywe sześcienne Béziera (bezkolizyjne mijanie prawymi bokami, prześwit > 53 px)
-TURN_PATHS: dict[tuple[int, str], list[tuple[float, float]]] = {
+TURN_PATHS: dict[tuple[int | str, str], list[tuple[float, float]]] = {
     (0, "right"): sample_arc(float(V_ROAD_RIGHT), float(H_ROAD_TOP), LANE_WIDTH * 0.5, 90.0, 180.0, steps=28),
     (1, "left"): sample_cubic_bezier(
         (float(V_ROAD_RIGHT), HORIZONTAL_LANES[1]),
@@ -106,6 +108,24 @@ TURN_PATHS: dict[tuple[int, str], list[tuple[float, float]]] = {
         steps=44,
     ),
     (3, "right"): sample_arc(float(V_ROAD_LEFT), float(H_ROAD_BOTTOM), LANE_WIDTH * 0.5, -90.0, 0.0, steps=28),
+    # Wlot z północy (x=455, jazda w dół)
+    ("north", "right"): sample_arc(float(V_ROAD_LEFT), float(H_ROAD_TOP), LANE_WIDTH * 0.5, 0.0, 90.0, steps=28),
+    ("north", "left"): sample_cubic_bezier(
+        (VERTICAL_LANES["south"], float(H_ROAD_TOP)),
+        (VERTICAL_LANES["south"], float(H_ROAD_TOP) + 45.0),
+        (float(V_ROAD_RIGHT) - 45.0, HORIZONTAL_LANES[2]),
+        (float(V_ROAD_RIGHT), HORIZONTAL_LANES[2]),
+        steps=44,
+    ),
+    # Wlot z południa (x=525, jazda w górę)
+    ("south", "right"): sample_arc(float(V_ROAD_RIGHT), float(H_ROAD_BOTTOM), LANE_WIDTH * 0.5, 180.0, 270.0, steps=28),
+    ("south", "left"): sample_cubic_bezier(
+        (VERTICAL_LANES["north"], float(H_ROAD_BOTTOM)),
+        (VERTICAL_LANES["north"], float(H_ROAD_BOTTOM) - 45.0),
+        (float(V_ROAD_LEFT) + 45.0, HORIZONTAL_LANES[1]),
+        (float(V_ROAD_LEFT), HORIZONTAL_LANES[1]),
+        steps=44,
+    ),
 }
 
 # Cztery niezależne linie prowadzące (po jednej w każdej ćwiartce skrzyżowania — żadne się nie przecinają)
@@ -137,6 +157,13 @@ TURN_EXIT_DIR: dict[tuple[int, str], str] = {
     (1, "left"): "south",
     (2, "left"): "north",
     (3, "right"): "south",
+}
+
+SIDE_TURN_EXIT_LANE: dict[tuple[str, str], int] = {
+    ("north", "right"): 0,  # górna jezdnia (zachód)
+    ("north", "left"): 2,   # dolna jezdnia (wschód)
+    ("south", "right"): 3,  # dolna jezdnia (wschód)
+    ("south", "left"): 1,   # górna jezdnia (zachód)
 }
 
 # Paleta środowiskowa
@@ -327,18 +354,22 @@ class RoadNetwork:
         surface.blit(smooth, (ox, oy))
 
     def _draw_road_markings(self, surface: pygame.Surface) -> None:
-        # 1. Podwójna ciągła (P-4) rozdzielająca kierunki
+        # 1. Podwójna ciągła (P-4) — przerwana na skrzyżowaniu oraz na prawym przejściu
+        right_line_start = CROSSWALK_X_END + 8
         for offset in (-3, 3):
             pygame.draw.line(surface, PAINT_WHITE, (0, H_ROAD_MID + offset), (V_ROAD_LEFT - 2, H_ROAD_MID + offset), 2)
-            pygame.draw.line(surface, PAINT_WHITE, (V_ROAD_RIGHT + 2, H_ROAD_MID + offset), (WIDTH, H_ROAD_MID + offset), 2)
+            pygame.draw.line(surface, PAINT_WHITE, (right_line_start, H_ROAD_MID + offset),
+                             (WIDTH, H_ROAD_MID + offset), 2)
 
         # 2. Linie przerywane między pasami poziomymi
         upper_dash_y = H_ROAD_TOP + LANE_WIDTH
         lower_dash_y = H_ROAD_MID + LANE_WIDTH
         self._draw_dashed_line(surface, (0, upper_dash_y), (V_ROAD_LEFT - 4, upper_dash_y), 24, 20, 3, PAINT_WHITE)
-        self._draw_dashed_line(surface, (V_ROAD_RIGHT + 4, upper_dash_y), (WIDTH, upper_dash_y), 24, 20, 3, PAINT_WHITE)
+        self._draw_dashed_line(surface, (right_line_start + 4, upper_dash_y), (WIDTH, upper_dash_y), 24, 20, 3,
+                               PAINT_WHITE)
         self._draw_dashed_line(surface, (0, lower_dash_y), (V_ROAD_LEFT - 4, lower_dash_y), 24, 20, 3, PAINT_WHITE)
-        self._draw_dashed_line(surface, (V_ROAD_RIGHT + 4, lower_dash_y), (WIDTH, lower_dash_y), 24, 20, 3, PAINT_WHITE)
+        self._draw_dashed_line(surface, (right_line_start + 4, lower_dash_y), (WIDTH, lower_dash_y), 24, 20, 3,
+                               PAINT_WHITE)
 
         # 3. Przerywana linia na drodze pionowej (z przerwą na boczne przejścia dla pieszych)
         self._draw_dashed_line(surface, (V_ROAD_MID, 0), (V_ROAD_MID, NORTH_CROSSWALK_Y_START - 8), 20, 18, 3,
@@ -358,20 +389,22 @@ class RoadNetwork:
         )
 
         # 5. Strzałki kierunkowe na pasach przed skrzyżowaniem
-        self._draw_lane_arrow(surface, 645, HORIZONTAL_LANES[0], direction=-1, branch="right")
-        self._draw_lane_arrow(surface, 645, HORIZONTAL_LANES[1], direction=-1, branch="left")
+        self._draw_lane_arrow(surface, 710, HORIZONTAL_LANES[0], direction=-1, branch="right")
+        self._draw_lane_arrow(surface, 710, HORIZONTAL_LANES[1], direction=-1, branch="left")
         self._draw_lane_arrow(surface, 335, HORIZONTAL_LANES[2], direction=1, branch="left")
         self._draw_lane_arrow(surface, 335, HORIZONTAL_LANES[3], direction=1, branch="right")
+        self._draw_vertical_lane_arrow(surface, int(VERTICAL_LANES["south"]), 82, dy=1)
+        self._draw_vertical_lane_arrow(surface, int(VERTICAL_LANES["north"]), 638, dy=-1)
 
-        # 6. Linie zatrzymania: przed głównym przejściem oraz przed światłami na skrzyżowaniu
-        pygame.draw.line(surface, PAINT_WHITE, (CROSSWALK_STOP_WEST, H_ROAD_TOP + 8),
-                         (CROSSWALK_STOP_WEST, H_ROAD_MID - 8), 4)
-        pygame.draw.line(surface, PAINT_WHITE, (CROSSWALK_STOP_EAST, H_ROAD_MID + 8),
-                         (CROSSWALK_STOP_EAST, H_ROAD_BOTTOM - 8), 4)
+        # 6. Linie zatrzymania przed skrzyżowaniem i prawym przejściem
         pygame.draw.line(surface, PAINT_WHITE, (INTERSECTION_STOP_WEST, H_ROAD_TOP + 8),
                          (INTERSECTION_STOP_WEST, H_ROAD_MID - 8), 4)
         pygame.draw.line(surface, PAINT_WHITE, (INTERSECTION_STOP_EAST, H_ROAD_MID + 8),
                          (INTERSECTION_STOP_EAST, H_ROAD_BOTTOM - 8), 4)
+        pygame.draw.line(surface, PAINT_WHITE, (V_ROAD_LEFT + 8, INTERSECTION_STOP_NORTH),
+                         (V_ROAD_MID - 6, INTERSECTION_STOP_NORTH), 4)
+        pygame.draw.line(surface, PAINT_WHITE, (V_ROAD_MID + 6, INTERSECTION_STOP_SOUTH),
+                         (V_ROAD_RIGHT - 8, INTERSECTION_STOP_SOUTH), 4)
 
         # 7. Główne przejście dla pieszych (po prawej — bez sygnalizacji)
         stripe_h = 16
@@ -545,6 +578,23 @@ class RoadNetwork:
             ],
         )
 
+    @staticmethod
+    def _draw_vertical_lane_arrow(surface: pygame.Surface, cx: int, cy: int, dy: int) -> None:
+        """Strzałka kierunkowa (prosto + lewo + prawo) na pasie wlotowym bocznej ulicy."""
+        col = (185, 188, 182)
+        y_tail = cy - dy * 18
+        y_head = cy + dy * 18
+        pygame.draw.line(surface, col, (cx, y_tail), (cx, y_head), 4)
+        pygame.draw.polygon(
+            surface,
+            col,
+            [(cx, y_head + dy * 8), (cx - 6, y_head - dy * 3), (cx + 6, y_head - dy * 3)],
+        )
+        # Odgałęzienia w lewo i w prawo
+        pygame.draw.line(surface, col, (cx - 14, cy), (cx + 14, cy), 3)
+        pygame.draw.polygon(surface, col, [(cx - 20, cy), (cx - 12, cy - 5), (cx - 12, cy + 5)])
+        pygame.draw.polygon(surface, col, [(cx + 20, cy), (cx + 12, cy - 5), (cx + 12, cy + 5)])
+
     # ------------------------------------------------------------------
     # Otoczenie: budynki, ogródek, drzewa, żywopłoty, ławki, latarnie
     # ------------------------------------------------------------------
@@ -555,16 +605,18 @@ class RoadNetwork:
         decor_layer: pygame.Surface,
         rng: random.Random,
     ) -> None:
-        self._draw_walkway(bg, pygame.Rect(682, 152, 34, 46))
-        self._draw_walkway(bg, pygame.Rect(676, 524, 28, 30))
+        # Ścieżki do budynków
+        self._draw_walkway(bg, pygame.Rect(736, 152, 34, 46))
+        self._draw_walkway(bg, pygame.Rect(722, 524, 28, 30))
         self._draw_walkway(bg, pygame.Rect(1010, 524, 28, 30))
         self._draw_walkway(bg, pygame.Rect(122, 166, 30, 32))
 
-        self._draw_flat_roof_building(shadow_layer, decor_layer, pygame.Rect(610, 24, 178, 130))
+        # Budynki (odsunięte od nowego przejścia i sygnalizatorów na x=582..696)
+        self._draw_flat_roof_building(shadow_layer, decor_layer, pygame.Rect(664, 24, 178, 130))
         self._draw_pitched_house(
             shadow_layer,
             decor_layer,
-            pygame.Rect(612, 550, 158, 98),
+            pygame.Rect(658, 550, 158, 98),
             roof_palette=((168, 86, 62), (144, 70, 50), (124, 58, 42), (184, 98, 72)),
         )
         pygame.draw.rect(bg, (158, 134, 102), (968, 646, 86, 18), border_radius=2)
@@ -574,13 +626,13 @@ class RoadNetwork:
             pygame.Rect(938, 550, 168, 98),
             roof_palette=((88, 102, 120), (72, 84, 100), (58, 68, 82), (104, 118, 138)),
         )
-        self._draw_cafe_patio(bg, shadow_layer, decor_layer, pygame.Rect(52, 114, 172, 56))
+        self._draw_cafe_patio(bg, shadow_layer, decor_layer, pygame.Rect(52, 104, 172, 66))
 
         hedges = [
-            pygame.Rect(602, 162, 72, 12),
-            pygame.Rect(722, 162, 66, 12),
-            pygame.Rect(604, 536, 66, 11),
-            pygame.Rect(710, 536, 64, 11),
+            pygame.Rect(656, 162, 72, 12),
+            pygame.Rect(776, 162, 66, 12),
+            pygame.Rect(652, 536, 64, 11),
+            pygame.Rect(756, 536, 60, 11),
             pygame.Rect(934, 536, 68, 11),
             pygame.Rect(1044, 536, 64, 11),
             pygame.Rect(46, 172, 70, 10),
@@ -589,32 +641,36 @@ class RoadNetwork:
         for h in hedges:
             self._draw_hedge(shadow_layer, decor_layer, h, rng)
 
-        self._draw_bench(shadow_layer, decor_layer, 804, 176, horizontal=False)
-        self._draw_bench(shadow_layer, decor_layer, 910, 176, horizontal=False)
-        self._draw_bench(shadow_layer, decor_layer, 804, 538, horizontal=False)
+        self._draw_bench(shadow_layer, decor_layer, 862, 176, horizontal=False)
+        self._draw_bench(shadow_layer, decor_layer, 876, 540, horizontal=True)
 
         trees = [
+            # Lewy górny
             (318, 44, 24), (358, 92, 20), (275, 134, 25), (344, 152, 22),
             (22, 140, 18), (370, 26, 17),
-            (842, 46, 23), (898, 66, 26), (962, 42, 22), (950, 118, 25),
-            (990, 164, 19), (824, 108, 18),
-            (342, 558, 23), (360, 622, 26), (336, 682, 22),
-            (20, 578, 18), (22, 650, 20),
-            (828, 608, 24), (886, 622, 22), (1152, 558, 25), (1222, 566, 23),
-            (1196, 616, 20), (1254, 622, 18),
+            # Prawy górny (dookoła biurowca)
+            (618, 52, 22), (620, 118, 20), (886, 48, 24), (944, 72, 25),
+            (912, 136, 23), (972, 148, 20),
+            # Lewy dolny (teraz odsłonięty po przeniesieniu przycisków do Menu)
+            (86, 574, 24), (162, 566, 22), (254, 572, 25), (342, 560, 23),
+            (118, 650, 26), (218, 646, 23), (350, 634, 25), (326, 686, 20),
+            (34, 638, 19),
+            # Prawy dolny
+            (614, 594, 22), (868, 606, 24), (906, 574, 18), (1152, 558, 25),
+            (1222, 566, 23), (1196, 616, 20), (1254, 622, 18),
         ]
         for tx, ty, tr in trees:
             self._draw_tree(shadow_layer, decor_layer, tx, ty, tr, rng)
 
         bushes = [
-            (296, 94, 10), (316, 166, 9), (806, 64, 10), (924, 156, 11),
-            (994, 86, 10), (854, 564, 10), (904, 572, 9), (1126, 610, 11),
-            (318, 602, 9), (596, 92, 10),
+            (296, 94, 10), (316, 166, 9), (866, 102, 10), (960, 110, 10),
+            (846, 564, 10), (912, 622, 9), (1126, 610, 11),
+            (142, 612, 10), (296, 618, 10), (622, 156, 9),
         ]
         for bx, by, br in bushes:
             self._draw_tree(shadow_layer, decor_layer, bx, by, br, rng, is_bush=True)
 
-        for lx in (130, 320, 660, 965, 1170):
+        for lx in (130, 320, 770, 980, 1170):
             self._draw_street_lamp(shadow_layer, decor_layer, lx, H_ROAD_TOP - 10, arm_dy=14)
             self._draw_street_lamp(shadow_layer, decor_layer, lx, H_ROAD_BOTTOM + 10, arm_dy=-14)
 
